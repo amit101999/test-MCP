@@ -1,0 +1,150 @@
+<!DOCTYPE html>
+<html>
+<head>
+    <title>Claude API Runner</title>
+    <style>
+        body {
+            font-family: Arial, sans-serif;
+            background: #f4f4f4;
+            padding: 30px;
+        }
+        .container {
+            max-width: 650px;
+            margin: auto;
+            background: white;
+            padding: 25px;
+            border-radius: 10px;
+        }
+        input, textarea {
+            width: 100%;
+            padding: 12px;
+            margin: 10px 0;
+            box-sizing: border-box;
+            border: 1px solid #ccc;
+            border-radius: 5px;
+        }
+        button {
+            background: #d97757;
+            color: white;
+            padding: 12px 20px;
+            border: none;
+            border-radius: 5px;
+            cursor: pointer;
+        }
+        button:disabled {
+            opacity: 0.6;
+            cursor: not-allowed;
+        }
+        #response {
+            margin-top: 20px;
+            padding: 15px;
+            background: #f5f5f5;
+            white-space: pre-wrap;
+            overflow-wrap: anywhere;
+        }
+        .meta {
+            font-size: 13px;
+            color: #555;
+            margin-bottom: 10px;
+            padding-bottom: 10px;
+            border-bottom: 1px solid #ddd;
+        }
+    </style>
+</head>
+<body>
+
+<div class="container">
+    <h2>Claude API Runner</h2>
+
+    <label>API URL</label>
+    <input type="text" id="apiUrl" placeholder="https://api.anthropic.com/v1/claude_code/routines/.../fire">
+
+    <label>API Token</label>
+    <input type="password" id="apiToken" placeholder="Enter your sk-ant-... token">
+
+    <label>Your Query</label>
+    <textarea id="query" rows="6" placeholder="Enter your prompt..."></textarea>
+
+    <button onclick="runClaude()" id="runBtn">Run Claude</button>
+
+    <h3>Claude Response</h3>
+    <div id="response">Response will appear here...</div>
+</div>
+
+<script>
+let pollInterval = null;
+
+async function runClaude() {
+    const url = document.getElementById("apiUrl").value.trim();
+    const token = document.getElementById("apiToken").value.trim();
+    const query = document.getElementById("query").value.trim();
+
+    const responseBox = document.getElementById("response");
+    const button = document.getElementById("runBtn");
+
+    if (!url || !token || !query) {
+        alert("Please enter all fields");
+        return;
+    }
+
+    if (pollInterval) clearInterval(pollInterval);
+
+    button.disabled = true;
+    responseBox.innerText = "Triggering Claude routine...";
+
+    try {
+        const response = await fetch("/run-claude", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ url, token, text: query })
+        });
+
+        const data = await response.json();
+
+        if (!response.ok) {
+            throw new Error(data.error?.message || JSON.stringify(data));
+        }
+
+        // Show session link + waiting state
+        responseBox.innerHTML = "";
+
+        const meta = document.createElement("div");
+        meta.className = "meta";
+        meta.innerHTML = `
+            <div><strong>Session ID:</strong> ${data.claude_code_session_id}</div>
+            <div><a href="${data.claude_code_session_url}" target="_blank" rel="noopener noreferrer">Open Claude Session</a></div>
+            <div><strong>Webhook:</strong> ${data.callbackUrl}</div>
+        `;
+        responseBox.appendChild(meta);
+
+        const outputDiv = document.createElement("div");
+        outputDiv.id = "outputText";
+        outputDiv.textContent = "Waiting for Claude to send the result back via webhook...";
+        responseBox.appendChild(outputDiv);
+
+        // Poll backend every 3 seconds for the webhook result
+        pollInterval = setInterval(async () => {
+            try {
+                const res = await fetch(`/result/${data.jobId}`);
+                const job = await res.json();
+
+                if (job.status === "completed") {
+                    clearInterval(pollInterval);
+                    outputDiv.textContent = job.result;
+                    button.disabled = false;
+                }
+            } catch (err) {
+                console.error("Polling error:", err);
+            }
+        }, 3000);
+
+    } catch (error) {
+        responseBox.innerText = "Error: " + error.message;
+        button.disabled = false;
+        console.error(error);
+    }
+}
+</script>
+
+</body>
+</html>
